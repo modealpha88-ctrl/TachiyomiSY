@@ -738,4 +738,20 @@
 
     <!-- Humanize time -->
     <string name="humanize_fallback">moments ago</string>
+
+    <!-- Bulk extension operations -->
+    <string name="bulk_extension_install">Bulk install extensions</string>
+    <string name="bulk_extension_trust">Bulk approve untrusted extensions</string>
+    <string name="bulk_extension_status">Bulk extension status</string>
+    <string name="bulk_extension_private_explanation">Select extensions from the current filtered list. They will be installed privately in TachiyomiSY after one approval. Each APK must match its package, version and store signing key.</string>
+    <string name="bulk_extension_trust_explanation">Only approve extensions you recognize. Extensions can execute code and access your data. Approval applies to the selected package versions and signing fingerprints only.</string>
+    <string name="bulk_extension_busy">Wait for the current extension operation to finish.</string>
+    <string name="bulk_extension_empty">No matching extensions.</string>
+    <string name="bulk_extension_selected">%1$d of %2$d selected</string>
+    <string name="bulk_extension_clear">Clear selection</string>
+    <string name="bulk_extension_approve_install">Approve and install</string>
+    <string name="bulk_extension_approve_trust">Approve selected</string>
+    <string name="bulk_extension_progress">%1$d successful · %2$d failed · %3$d remaining</string>
+    <string name="bulk_extension_stopping">Stopping after the current extension.</string>
+    <string name="bulk_extension_failed">Failed extensions</string>
 </resources>

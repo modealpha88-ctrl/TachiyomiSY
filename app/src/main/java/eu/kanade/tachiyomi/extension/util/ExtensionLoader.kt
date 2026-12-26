@@ -108,6 +108,17 @@ internal object ExtensionLoader {
         }
     }
 
+    // SY -->
+    fun matchesApprovedExtension(context: Context, file: File, extension: Extension.Available): Boolean {
+        val info = context.packageManager.getPackageArchiveInfo(file.absolutePath, PACKAGE_FLAGS) ?: return false
+        return isPackageAnExtension(info) &&
+            info.packageName == extension.pkgName &&
+            PackageInfoCompat.getLongVersionCode(info) == extension.versionCode &&
+            extension.store.signingKey.isNotBlank() &&
+            extension.store.signingKey in getSignatures(info).orEmpty()
+    }
+    // SY <--
+
     fun uninstallPrivateExtension(context: Context, pkgName: String) {
         File(getPrivateExtensionDir(context), "$pkgName.$PRIVATE_EXTENSION_EXTENSION").delete()
     }

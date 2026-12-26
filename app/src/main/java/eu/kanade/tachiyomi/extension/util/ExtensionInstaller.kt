@@ -9,16 +9,20 @@ import eu.kanade.tachiyomi.extension.installer.Installer
 import eu.kanade.tachiyomi.extension.model.Extension
 import eu.kanade.tachiyomi.extension.model.InstallStep
 import eu.kanade.tachiyomi.network.NetworkHelper
+import eu.kanade.tachiyomi.network.await
 import eu.kanade.tachiyomi.util.storage.getUriCompat
 import eu.kanade.tachiyomi.util.system.isPackageInstalled
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import logcat.LogPriority
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -26,6 +30,7 @@ import tachiyomi.core.common.util.system.logcat
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.io.File
+import kotlin.coroutines.coroutineContext
 
 /**
  * The installer which installs, updates and uninstalls the extensions.
@@ -94,6 +99,37 @@ internal class ExtensionInstaller(
                 job.cancel()
             }
     }
+
+    // SY -->
+    suspend fun installApprovedPrivateExtension(extension: Extension.Available): Boolean {
+        val file = File.createTempFile("bulk_extension_", ".apk", context.cacheDir)
+        return try {
+            val request = Request.Builder().url(extension.apkUrl).build()
+            httpClient.newCall(request).await().use { response ->
+                check(response.isSuccessful) { "Failed to download extension" }
+                runInterruptible {
+                    response.body.byteStream().use { input ->
+                        file.outputStream().use { output -> input.copyTo(output) }
+                    }
+                }
+            }
+            coroutineContext.ensureActive()
+            if (!ExtensionLoader.matchesApprovedExtension(context, file, extension)) {
+                logcat(LogPriority.WARN) { "Downloaded extension does not match approved package or signing key" }
+                false
+            } else {
+                ExtensionLoader.installPrivateExtensionFile(context, file)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logcat(LogPriority.ERROR, e) { "Bulk extension installation failed" }
+            false
+        } finally {
+            file.delete()
+        }
+    }
+    // SY <--
 
     /**
      * Starts an intent to install the extension at the given uri.

@@ -1,0 +1,47 @@
+name: Bulk extension APK
+
+on:
+  push:
+    branches: [bulk-extensions]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bulk-extension-build
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          java-version: '17'
+          distribution: temurin
+      - uses: actions/setup-java@v5
+        with:
+          java-version: '25'
+          distribution: temurin
+      - uses: gradle/actions/setup-gradle@v5
+      - name: Set up Android SDK
+        run: sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "ndk;29.0.14206865"
+      - name: Check and build
+        run: ./gradlew spotlessCheck testDebugUnitTest assembleDebug --stacktrace
+      - name: Verify signed APK and prepare artifact
+        run: |
+          apk="$(find app/build/outputs/apk/debug -name '*arm64*v8a*.apk' -print -quit)"
+          test -n "$apk" && test -s "$apk"
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose "$apk"
+          cp "$apk" TachiyomiSY-1.13.2-bulk-arm64-debug.apk
+      - uses: actions/upload-artifact@v7
+        with:
+          name: TachiyomiSY-1.13.2-bulk-arm64
+          path: TachiyomiSY-1.13.2-bulk-arm64-debug.apk
+          if-no-files-found: error

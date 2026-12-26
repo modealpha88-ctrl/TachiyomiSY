@@ -13,6 +13,7 @@ import eu.kanade.tachiyomi.extension.model.Extension
 import eu.kanade.tachiyomi.extension.model.InstallStep
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.util.system.LocaleHelper
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,7 +29,9 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import logcat.LogPriority
 import tachiyomi.core.common.util.lang.launchIO
+import tachiyomi.core.common.util.system.logcat
 import tachiyomi.i18n.MR
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -153,12 +156,18 @@ class ExtensionsScreenModel(
     }
 
     fun installExtension(extension: Extension.Available) {
+        // SY -->
+        if (state.value.bulkProgress?.running == true) return
+        // SY <--
         screenModelScope.launchIO {
             extensionManager.installExtension(extension).collectToInstallUpdate(extension)
         }
     }
 
     fun updateExtension(extension: Extension.Installed) {
+        // SY -->
+        if (state.value.bulkProgress?.running == true) return
+        // SY <--
         screenModelScope.launchIO {
             extensionManager.updateExtension(extension).collectToInstallUpdate(extension)
         }
@@ -202,10 +211,83 @@ class ExtensionsScreenModel(
     }
 
     fun trustExtension(extension: Extension.Untrusted) {
+        // SY -->
+        if (state.value.bulkProgress?.running == true) return
+        // SY <--
         screenModelScope.launch {
             extensionManager.trust(extension)
         }
     }
+
+    // SY -->
+    fun bulkInstall(extensions: List<Extension.Available>) {
+        runBulk(BulkOperation.Install, extensions, extensionManager::installApprovedPrivateExtension)
+    }
+
+    fun bulkTrust(extensions: List<Extension.Untrusted>) {
+        runBulk(BulkOperation.Trust, extensions, extensionManager::trustApprovedExtension)
+    }
+
+    private fun <T : Extension> runBulk(
+        operation: BulkOperation,
+        extensions: List<T>,
+        process: suspend (T) -> Boolean,
+    ) {
+        if (state.value.bulkProgress?.running == true || currentDownloads.value.values.any { !it.isCompleted() }) return
+        val queue = extensions.distinctBy { it.pkgName }
+        if (queue.isEmpty()) return
+        mutableState.update { it.copy(bulkProgress = BulkProgress(operation, queue.size)) }
+
+        screenModelScope.launchIO {
+            try {
+                for (extension in queue) {
+                    if (state.value.bulkProgress?.stopRequested == true) break
+                    mutableState.update { it.copy(bulkProgress = it.bulkProgress?.copy(currentName = extension.name)) }
+                    val success = try {
+                        process(extension)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        logcat(LogPriority.ERROR, e) { "Bulk extension operation failed" }
+                        false
+                    }
+                    mutableState.update { current ->
+                        val progress = current.bulkProgress ?: return@update current
+                        current.copy(
+                            bulkProgress = progress.copy(
+                                completed = progress.completed + 1,
+                                failures = if (success) progress.failures else progress.failures + extension.name,
+                            ),
+                        )
+                    }
+                }
+            } finally {
+                mutableState.update { it.copy(bulkProgress = it.bulkProgress?.copy(running = false, currentName = null)) }
+            }
+        }
+    }
+
+    fun stopBulk() {
+        mutableState.update { it.copy(bulkProgress = it.bulkProgress?.copy(stopRequested = true)) }
+    }
+
+    fun clearBulkProgress() {
+        mutableState.update { if (it.bulkProgress?.running == true) it else it.copy(bulkProgress = null) }
+    }
+
+    enum class BulkOperation { Install, Trust }
+
+    @Immutable
+    data class BulkProgress(
+        val operation: BulkOperation,
+        val total: Int,
+        val completed: Int = 0,
+        val failures: List<String> = emptyList(),
+        val currentName: String? = null,
+        val running: Boolean = true,
+        val stopRequested: Boolean = false,
+    )
+    // SY <--
 
     @Immutable
     data class State(
@@ -215,6 +297,9 @@ class ExtensionsScreenModel(
         val updates: Int = 0,
         val installer: BasePreferences.ExtensionInstaller? = null,
         val searchQuery: String? = null,
+        // SY -->
+        val bulkProgress: BulkProgress? = null,
+        // SY <--
     ) {
         val isEmpty = items.isEmpty()
     }
