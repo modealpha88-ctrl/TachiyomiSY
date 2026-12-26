@@ -6,17 +6,14 @@ import androidx.compose.runtime.produceState
 import cafe.adriel.voyager.core.model.StateScreenModel
 import cafe.adriel.voyager.core.model.screenModelScope
 import eu.kanade.domain.source.service.SourcePreferences
-import eu.kanade.presentation.util.ioCoroutineScope
 import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.source.Source
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.asCoroutineDispatcher
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import mihon.domain.manga.model.toDomainManga
@@ -28,7 +25,7 @@ import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.source.service.SourceManager
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
-import java.util.concurrent.Executors
+import kotlin.coroutines.coroutineContext
 
 abstract class SearchScreenModel(
     initialState: State = State(),
@@ -40,7 +37,6 @@ abstract class SearchScreenModel(
     private val preferences: SourcePreferences = Injekt.get(),
 ) : StateScreenModel<SearchScreenModel.State>(initialState) {
 
-    private val coroutineDispatcher = Executors.newFixedThreadPool(5).asCoroutineDispatcher()
     private var searchJob: Job? = null
 
     private val enabledLanguages = sourcePreferences.enabledLanguages.get()
@@ -127,8 +123,9 @@ abstract class SearchScreenModel(
         if (query.isNullOrBlank()) return
 
         val sameQuery = this.lastQuery == query
-        if (sameQuery && this.lastSourceFilter == sourceFilter) return
+        if (sameQuery && this.lastSourceFilter == sourceFilter && searchJob?.isActive == true) return
 
+        val filterChanged = this.lastSourceFilter != sourceFilter
         this.lastQuery = query
         this.lastSourceFilter = sourceFilter
 
@@ -137,7 +134,7 @@ abstract class SearchScreenModel(
         val sources = getSelectedSources()
 
         // Reuse previous results if possible
-        if (sameQuery) {
+        if (sameQuery && filterChanged) {
             val existingResults = state.value.items
             updateItems(
                 sources
@@ -150,49 +147,42 @@ abstract class SearchScreenModel(
             )
         }
 
-        searchJob = ioCoroutineScope.launch {
-            sources.map { source ->
-                async {
-                    if (state.value.items[source] !is SearchItemResult.Loading) {
-                        return@async
-                    }
+        val pendingSources = sources.filter { state.value.items[it] is SearchItemResult.Loading }
 
-                    try {
-                        val page = withContext(coroutineDispatcher) {
-                            source.getSearchManga(1, query, source.getFilterList())
-                        }
-
+        // Keep result publication on the screen model's dispatcher. Unlike a fixed
+        // thread pool, a bounded worker queue also limits suspended network calls.
+        searchJob = screenModelScope.launch {
+            forEachSearchSource(pendingSources) { source ->
+                val result = searchSourceWithTimeout {
+                    withContext(Dispatchers.IO) {
+                        val page = source.getSearchManga(1, query, source.getFilterList())
                         val titles = page.mangas
                             .map { it.toDomainManga(source.id) }
                             .distinctBy { it.url }
                             .let { networkToLocalManga(it) }
-
-                        if (isActive) {
-                            updateItem(source, SearchItemResult.Success(titles))
-                        }
-                    } catch (e: Exception) {
-                        if (isActive) {
-                            updateItem(source, SearchItemResult.Error(e))
-                        }
+                        SearchItemResult.Success(titles)
                     }
-                }
+                }.getOrElse { SearchItemResult.Error(it) }
+                coroutineContext.ensureActive()
+                updateItem(source, result)
             }
-                .awaitAll()
         }
     }
 
     private fun updateItems(items: Map<Source, SearchItemResult>) {
-        mutableState.update {
-            it.copy(
-                items = items
-                    .toSortedMap(sortComparator(items)),
-            )
-        }
+        mutableState.update { it.copy(items = sortedItems(items)) }
     }
 
     private fun updateItem(source: Source, result: SearchItemResult) {
-        updateItems(state.value.items + (source to result))
+        // Merge against the latest state inside the atomic update. A completed
+        // result must never restore another source to Loading.
+        mutableState.update { current ->
+            current.copy(items = sortedItems(current.items + (source to result)))
+        }
     }
+
+    private fun sortedItems(items: Map<Source, SearchItemResult>): Map<Source, SearchItemResult> =
+        items.toSortedMap(sortComparator(items).thenBy { it.id })
 
     fun setMigrateDialog(currentId: Long, target: Manga) {
         screenModelScope.launchIO {

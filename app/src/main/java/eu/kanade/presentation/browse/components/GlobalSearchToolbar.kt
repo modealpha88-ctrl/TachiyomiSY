@@ -57,7 +57,7 @@ fun GlobalSearchToolbar(
                 navigateUp = navigateUp,
                 scrollBehavior = scrollBehavior,
             )
-            if (progress in 1..<total) {
+            if (total > 0 && progress < total) {
                 LinearProgressIndicator(
                     progress = { progress / total.toFloat() },
                     modifier = Modifier
@@ -126,6 +126,17 @@ fun GlobalSearchToolbar(
             )
         }
 
+        if (total > 0) {
+            Text(
+                text = stringResource(MR.strings.global_search_progress, progress, total),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(
+                    horizontal = MaterialTheme.padding.medium,
+                    vertical = MaterialTheme.padding.extraSmall,
+                ),
+            )
+        }
         HorizontalDivider()
     }
 }
