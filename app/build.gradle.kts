@@ -46,8 +46,8 @@ android {
 
     buildTypes {
         named("debug") {
-            versionNameSuffix = "-${getLatestCommitCount()}"
-            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-bulkfix-${getLatestCommitCount()}"
+            applicationIdSuffix = ".bulkfix"
             isPseudoLocalesEnabled = true
         }
         named("release") {

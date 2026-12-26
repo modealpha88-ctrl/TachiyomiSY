@@ -90,6 +90,9 @@ class ExtensionManager(
 
     private var subLanguagesEnabledOnFirstRun = preferences.enabledLanguages.isSet()
 
+    // Reuse the already loaded packages for update checks rather than parsing all APKs again.
+    internal fun installedExtensionsSnapshot(): List<Extension.Installed> = installedExtensionMapFlow.value.values.toList()
+
     fun getExtensionPackage(sourceId: Long): String? {
         return installedExtensionsFlow.value.find { extension ->
             extension.sources.any { it.id == sourceId }

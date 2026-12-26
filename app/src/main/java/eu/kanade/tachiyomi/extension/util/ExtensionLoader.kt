@@ -15,6 +15,7 @@ import eu.kanade.tachiyomi.source.SourceFactory
 import eu.kanade.tachiyomi.util.lang.Hash
 import eu.kanade.tachiyomi.util.storage.copyAndSetReadOnlyTo
 import eu.kanade.tachiyomi.util.system.ChildFirstPathClassLoader
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
@@ -153,30 +154,43 @@ internal object ExtensionLoader {
                 }
 
                 val path = it.absolutePath
-                pkgManager.getPackageArchiveInfo(path, PACKAGE_FLAGS)
-                    ?.apply { applicationInfo!!.fixBasePaths(path) }
+                try {
+                    pkgManager.getPackageArchiveInfo(path, PACKAGE_FLAGS)
+                        ?.takeIf { it.applicationInfo != null }
+                        ?.apply { applicationInfo!!.fixBasePaths(path) }
+                } catch (e: Exception) {
+                    logcat(LogPriority.ERROR, e) { "Unable to read private extension ${it.name}" }
+                    null
+                }
             }
             ?.filter { isPackageAnExtension(it) }
             ?.map { ExtensionInfo(packageInfo = it, isShared = false) }
             ?: emptySequence()
 
-        val extPkgs = (sharedExtPkgs + privateExtPkgs)
-            // Remove duplicates. Shared takes priority than private by default
-            .distinctBy { it.packageInfo.packageName }
-            // Compare version number
-            .mapNotNull { sharedPkg ->
-                val privatePkg = privateExtPkgs
-                    .singleOrNull { it.packageInfo.packageName == sharedPkg.packageInfo.packageName }
-                selectExtensionPackage(sharedPkg, privatePkg)
-            }
-            .toList()
+        // Parse each private APK only once. Reusing the lazy sequence for every package
+        // previously reparsed every APK, making a large bulk install quadratic at startup.
+        val extPkgs = resolveExtensionPackages(
+            sharedExtPkgs,
+            privateExtPkgs,
+            packageName = { it.packageInfo.packageName },
+            select = ::selectExtensionPackage,
+        )
 
         if (extPkgs.isEmpty()) return emptyList()
 
         // Load each extension concurrently and wait for completion
         return runBlocking {
             val deferred = extPkgs.map {
-                async { loadExtension(context, it) }
+                async {
+                    try {
+                        loadExtension(context, it)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        logcat(LogPriority.ERROR, e) { "Unable to load extension ${it.packageInfo.packageName}" }
+                        LoadResult.Error
+                    }
+                }
             }
             deferred.awaitAll()
         }

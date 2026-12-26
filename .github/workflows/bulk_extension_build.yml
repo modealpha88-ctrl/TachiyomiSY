@@ -51,9 +51,9 @@ jobs:
           apk="$(find app/build/outputs/apk/debug -name '*arm64*v8a*.apk' -print -quit)"
           test -n "$apk" && test -s "$apk"
           "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose "$apk"
-          cp "$apk" TachiyomiSY-1.13.2-bulk-arm64-debug.apk
+          cp "$apk" TachiyomiSY-1.13.2-bulkfix-arm64.apk
       - uses: actions/upload-artifact@v7
         with:
-          name: TachiyomiSY-1.13.2-bulk-arm64
-          path: TachiyomiSY-1.13.2-bulk-arm64-debug.apk
+          name: TachiyomiSY-1.13.2-bulkfix-arm64
+          path: TachiyomiSY-1.13.2-bulkfix-arm64.apk
           if-no-files-found: error
